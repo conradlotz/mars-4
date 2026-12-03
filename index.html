@@ -703,6 +703,8 @@
       <option value="off">Free roam</option>
       <option value="beacon">Beacon route</option>
       <option value="anomaly">Find anomalies</option>
+      <option value="tunnel">Ridge tunnel</option>
+      <option value="undercity">Undercity</option>
     </select>
     <div id="navigation-readout" hidden>
       <span id="navigation-arrow" aria-hidden="true">&#8593;</span>
@@ -1113,7 +1115,7 @@
 
         await new Promise((resolve, reject) => {
           const script = document.createElement('script');
-          script.src = 'mars.js?v=2';
+          script.src = 'mars.js?v=3';
           const timeout = setTimeout(() => finish(new Error('The Mars scene took too long to start. Refresh to retry.')), 45000);
           const onReady = () => finish();
           const onStartupError = () => finish(new Error('The Mars scene could not start. Refresh to retry.'));
