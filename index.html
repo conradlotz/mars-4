@@ -21,7 +21,7 @@
       --ui-line: rgba(255, 255, 255, 0.10);
     }
     body { margin: 0; overflow: hidden; font-family: var(--ui-font); background: #000; color: var(--ui-text); -webkit-font-smoothing: antialiased; }
-    canvas { display: block; }
+    canvas { display: block; touch-action: none; }
     .controls {
       position: absolute;
       bottom: 20px;
@@ -225,6 +225,7 @@
 
     .settings-toggle:hover { background: rgba(40, 28, 24, 0.7); }
     #settings-toggle:hover { transform: rotate(30deg); }
+    #sound-toggle { right: 66px; }
     #sound-toggle .icon-off, #sound-toggle.muted .icon-on { display: none; }
     #sound-toggle.muted .icon-off { display: block; }
     .settings-toggle svg { width: 18px; height: 18px; }
@@ -310,6 +311,37 @@
 
     #controls-hint.faded { opacity: 0; }
 
+    #navigation-hud {
+      top: calc(18px + env(safe-area-inset-top));
+      left: calc(18px + env(safe-area-inset-left));
+      max-width: calc(100vw - 160px);
+      padding: 8px;
+      z-index: 1001;
+      pointer-events: auto;
+    }
+
+    #navigation-hud select {
+      max-width: 100%;
+      padding: 6px;
+      border: 1px solid var(--ui-line);
+      border-radius: 8px;
+      background: #211715;
+      color: var(--ui-text);
+      font: inherit;
+      font-size: 13px;
+    }
+
+    #navigation-readout {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      padding: 6px 4px 0;
+      font: 12px var(--ui-mono);
+    }
+
+    #navigation-readout[hidden] { display: none; }
+    #navigation-arrow { flex: none; color: var(--ui-cyan); font-size: 19px; }
+
     kbd {
       display: inline-block;
       min-width: 18px;
@@ -328,7 +360,19 @@
 
     @media (max-width: 768px) {
       #controls-hint { display: none !important; }
-      #sound-toggle { display: none !important; } /* music starts on first touch */
+      #sound-toggle {
+        top: calc(54px + env(safe-area-inset-top));
+        right: calc(10px + env(safe-area-inset-right));
+      }
+      #settings-toggle {
+        top: calc(54px + env(safe-area-inset-top));
+        right: calc(58px + env(safe-area-inset-right));
+      }
+      #navigation-hud {
+        top: calc(10px + env(safe-area-inset-top));
+        left: calc(10px + env(safe-area-inset-left));
+        max-width: calc(100vw - 120px);
+      }
       #speed-hud {
         top: calc(10px + env(safe-area-inset-top));
         bottom: auto;
@@ -444,24 +488,8 @@
     
     /* Mobile Action Buttons */
     
-    /* Touch Camera Controls */
-    #touch-camera-area {
-      position: absolute;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 200px;
-      pointer-events: auto;
-      touch-action: none;
-    }
-    
     /* Desktop optimizations */
     @media (min-width: 769px) {
-      /* Hide mobile-specific elements on desktop */
-      #mobile-controls {
-        display: none !important;
-      }
-      
       /* Better desktop positioning */
       #youtube-audio-container {
         bottom: 30px;
@@ -522,7 +550,6 @@
       
       /* Hide non-essential UI on mobile */
       #loading-tips,
-      #settings-toggle,
       #device-info {
         display: none !important;
       }
@@ -662,7 +689,7 @@
     </svg>
   </button>
 
-  <button class="settings-toggle" id="sound-toggle" aria-label="Mute soundtrack" title="Mute soundtrack (M)" style="right: 66px;">
+  <button class="settings-toggle" id="sound-toggle" aria-label="Mute soundtrack" title="Mute soundtrack (M)">
     <svg class="icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/>
     </svg>
@@ -670,6 +697,18 @@
       <path d="M11 5L6 9H3v6h3l5 4V5z"/><path d="M22 9l-6 6"/><path d="M16 9l6 6"/>
     </svg>
   </button>
+
+  <div id="navigation-hud" class="hud-panel" hidden>
+    <select id="navigation-mode" aria-label="Navigation destination">
+      <option value="off">Free roam</option>
+      <option value="beacon">Beacon route</option>
+      <option value="anomaly">Find anomalies</option>
+    </select>
+    <div id="navigation-readout" hidden>
+      <span id="navigation-arrow" aria-hidden="true">&#8593;</span>
+      <span id="navigation-distance"></span>
+    </div>
+  </div>
 
   <!-- Desktop control reference; fades out once you have been driving a while -->
   <div id="controls-hint" class="hud-panel" style="display: none;">
@@ -686,9 +725,6 @@
 
   <!-- Mobile Controls -->
   <div id="mobile-controls">
-    <!-- Touch Camera Area -->
-    <div id="touch-camera-area"></div>
-    
     <!-- Virtual Joystick -->
     <div id="virtual-joystick">
       <div id="joystick-knob"></div>
@@ -720,6 +756,10 @@
   
   <script>
     // Enhanced mobile detection with improved heuristics - global function
+    function hasTouchControls() {
+      return navigator.maxTouchPoints > 0;
+    }
+
     function isMobileDevice() {
       const userAgent = navigator.userAgent.toLowerCase();
       
@@ -727,7 +767,7 @@
       const uaCheck = /android|webos|iphone|ipad|ipod|blackberry|iemobile|opera mini/i.test(userAgent);
       
       // Enhanced detection for newer iPads and tablets that report as desktop
-      const touchCheck = navigator.maxTouchPoints > 0 && window.innerWidth < 1024;
+      const touchCheck = hasTouchControls() && window.innerWidth < 1024;
       
       // Additional mobile indicators
       const orientationCheck = 'orientation' in window;
@@ -741,19 +781,6 @@
       constructor() {
         this.deviceSpecs = this.detectDeviceSpecs();
         this.performanceSettings = this.getOptimalSettings();
-        this.loadingProgress = 0;
-        this.loadingSteps = [
-          'Detecting device capabilities...',
-          'Loading 3D engine...',
-          'Generating Mars terrain...',
-          'Creating rover model...',
-          'Generating space environment...',
-          'Initializing physics...',
-          'Preparing ambient audio...',
-          this.deviceSpecs.isMobile ? 'Setting up touch controls...' : 'Final optimization...'
-        ];
-        this.currentStep = 0;
-        
         this.initializePreloader();
         this.initializePerformanceSettings();
         this.startOptimizedLoading();
@@ -1021,7 +1048,6 @@
       }
       
       async startOptimizedLoading() {
-        const loadingBar = document.getElementById('loading-bar');
         const loadingText = document.getElementById('loading-text');
         
         // Check WebGL support first
@@ -1038,16 +1064,6 @@
           isMobile: this.deviceSpecs.isMobile,
           mobileTier: this.deviceSpecs.mobileTier
         };
-        
-        // Show loading steps quickly without artificial delays
-        for (let i = 0; i < this.loadingSteps.length; i++) {
-          loadingText.textContent = this.loadingSteps[i];
-          this.loadingProgress = ((i + 1) / this.loadingSteps.length) * 80; // Reserve last 20% for actual script load
-          loadingBar.style.width = this.loadingProgress + '%';
-          
-          // Yield to browser briefly to update UI (1 frame), not artificial delay
-          await new Promise(resolve => requestAnimationFrame(resolve));
-        }
         
         // Load the main game script
         try {
@@ -1068,7 +1084,8 @@
           }, 400);
         } catch (error) {
           console.error('Failed to load game:', error);
-          document.getElementById('loading-text').textContent = 'Failed to load game. Please refresh the page.';
+          loadingText.textContent = 'Failed to load game.';
+          this.showErrorMessage(error.message || 'Failed to load game. Refresh to retry.');
         }
       }
       
@@ -1079,35 +1096,49 @@
         if (loadingText) loadingText.textContent = 'Loading game engine...';
         if (loadingBar) loadingBar.style.width = '85%';
 
-        // Wait for the three.js module (see <head>) before running the game
+        // Wait for three.js before loading the classic game script.
         if (!window.THREE) {
           await new Promise((resolve, reject) => {
+            function onThreeReady() {
+              clearTimeout(timer);
+              resolve();
+            }
             const timer = setTimeout(() => {
-              this.showErrorMessage('Could not load the 3D engine. Check your connection and refresh.');
-              reject(new Error('three.js module load timed out'));
-            }, 30000);
-            window.addEventListener('three-ready', () => { clearTimeout(timer); resolve(); }, { once: true });
+              window.removeEventListener('three-ready', onThreeReady);
+              reject(new Error('Could not load the 3D engine. Check your connection and refresh.'));
+            }, 15000);
+            window.addEventListener('three-ready', onThreeReady, { once: true });
           });
         }
 
-        return new Promise((resolve, reject) => {
+        await new Promise((resolve, reject) => {
           const script = document.createElement('script');
-          script.src = 'mars.js?v=' + Date.now();
-          script.onload = () => {
-            console.log('Game script loaded successfully');
-            if (loadingText) loadingText.textContent = 'Finalizing...';
-            if (loadingBar) loadingBar.style.width = '100%';
-            resolve();
+          script.src = 'mars.js?v=2';
+          const timeout = setTimeout(() => finish(new Error('The Mars scene took too long to start. Refresh to retry.')), 45000);
+          const onReady = () => finish();
+          const onStartupError = () => finish(new Error('The Mars scene could not start. Refresh to retry.'));
+          const onScriptError = (event) => {
+            if (event.filename === script.src) onStartupError();
           };
-          script.onerror = (error) => {
-            console.error('Failed to load game script:', error);
-            this.showErrorMessage('Failed to load game. Please refresh the page.');
-            reject(error);
-          };
+          function finish(error) {
+            clearTimeout(timeout);
+            window.removeEventListener('mars-ready', onReady);
+            window.removeEventListener('mars-startup-error', onStartupError);
+            window.removeEventListener('error', onScriptError);
+            script.onerror = null;
+            if (error) reject(error);
+            else resolve();
+          }
+          window.addEventListener('mars-ready', onReady);
+          window.addEventListener('mars-startup-error', onStartupError);
+          window.addEventListener('error', onScriptError);
+          script.onerror = onStartupError;
+          if (loadingText) loadingText.textContent = 'Building the Mars scene...';
           document.head.appendChild(script);
         });
+        if (loadingBar) loadingBar.style.width = '100%';
       }
-      
+
       showErrorMessage(message) {
         const errorDiv = document.createElement('div');
         errorDiv.style.cssText = `
@@ -1154,177 +1185,25 @@
         return true;
       }
       
-      // Auto-load ambient music after game loads (deferred to not block rendering)
       loadAmbientMusic() {
-        setTimeout(() => {
-          console.log('Loading Mars ambient music...');
-          
-          // Load YouTube audio with autoplay (background music)
-          // Source: https://www.youtube.com/watch?v=tmT-iuVrXD4
-          const videoId = 'tmT-iuVrXD4';
-          const muted = typeof window.isSoundtrackMuted === 'function' && window.isSoundtrackMuted();
-          youtubePlayer.loadVideo(videoId, {
-            autoplay: !muted,
-            loop: true,
-            volume: 25
-          });
-
-          // Browsers block audible autoplay until the visitor interacts with the
-          // page; if the track is still silent after a few seconds, invite a tap.
-          setTimeout(() => {
-            const p = youtubePlayer.player;
-            const silent = !youtubePlayer.isPlaying || (p && p.isMuted());
-            if (!muted && silent) this.showClickToPlayNotification();
-          }, 3000);
-
-        }, 500); // Start soon after game loads so audio begins immediately when allowed
+        // Load the player in the background. Playback waits for a gesture.
+        setTimeout(() => youtubePlayer.loadVideo('tmT-iuVrXD4'), 500);
       }
-      
-      // Show click-to-play notification
-      showClickToPlayNotification() {
-        if (this.deviceSpecs.isMobile) return;
-        const notification = document.createElement('div');
-        notification.style.cssText = `
-          position: fixed;
-          bottom: 80px;
-          right: 20px;
-          background: rgba(0, 0, 0, 0.9);
-          color: white;
-          padding: 12px 20px;
-          border-radius: 25px;
-          z-index: 10001;
-          font-size: 12px;
-          text-align: center;
-          border: 2px solid rgba(255, 107, 53, 0.6);
-          backdrop-filter: blur(15px);
-          transition: all 0.3s ease;
-          cursor: pointer;
-          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3);
-          max-width: 200px;
-        `;
-        
-        notification.innerHTML = `
-          <div style="display: flex; align-items: center; gap: 8px; flex-direction: column;">
-            <span style="font-size: 16px; animation: pulse 2s infinite;">🎵</span>
-            <div style="font-size: 11px; text-align: center;">
-              <div style="font-weight: bold; margin-bottom: 2px;">Mars Music</div>
-              <div style="opacity: 0.8;">Tap to play</div>
-            </div>
-          </div>
-        `;
-        
-        // Add pulsing animation
-        const style = document.createElement('style');
-        style.textContent = `
-          @keyframes pulse {
-            0%, 100% { transform: scale(1); }
-            50% { transform: scale(1.1); }
-          }
-        `;
-        document.head.appendChild(style);
-        
-        document.body.appendChild(notification);
-        
-        // Enable audio on click
-        const enableAudio = () => {
-          console.log('User clicked to enable audio');
-          
-          // Try to start YouTube audio using force play
-          if (youtubePlayer && typeof youtubePlayer.forcePlay === 'function') {
-            youtubePlayer.forcePlay();
-          } else if (youtubePlayer && typeof youtubePlayer.togglePlayback === 'function') {
-            youtubePlayer.togglePlayback();
-          }
-          
-          // Update notification
-          notification.innerHTML = `
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <span style="font-size: 20px;">🎶</span>
-              <div style="font-weight: bold; color: #4CAF50;">Mars Music Playing!</div>
-            </div>
-          `;
-          notification.style.background = 'rgba(76, 175, 80, 0.9)';
-          notification.style.borderColor = 'rgba(76, 175, 80, 0.6)';
-          notification.style.cursor = 'default';
-          
-          // Remove after success
-          setTimeout(() => {
-            notification.style.opacity = '0';
-            notification.style.transform = 'translateY(20px)';
-            setTimeout(() => {
-              if (notification.parentNode) {
-                notification.parentNode.removeChild(notification);
-              }
-            }, 300);
-          }, 1500);
-          
-          // Remove click listener
-          notification.removeEventListener('click', enableAudio);
-        };
-        
-        // Add click listener
-        notification.addEventListener('click', enableAudio);
-        
-        // Auto-remove after 5 seconds if not clicked
-        setTimeout(() => {
-          if (notification.parentNode) {
-            notification.style.opacity = '0';
-            notification.style.transform = 'translateY(20px)';
-            setTimeout(() => {
-              if (notification.parentNode) {
-                notification.parentNode.removeChild(notification);
-              }
-            }, 300);
-          }
-        }, 5000);
-      }
-      
+
       // Clean up UI elements after loading
       cleanupUI() {
-        // Hide the YouTube load button since audio auto-loads
-        const loadButton = document.getElementById('load-youtube');
-        if (loadButton) {
-          loadButton.style.display = 'none';
-        }
-        
         // Hide bottom mode buttons (keep code intact, just hide UI)
         this.hideBottomModeButtons();
         
-        // Platform-specific cleanup
+        document.getElementById('mobile-controls').classList.toggle('show', hasTouchControls());
         if (this.deviceSpecs.isMobile) {
-          // Mobile cleanup
-          const mobileControls = document.getElementById('mobile-controls');
-          if (mobileControls) {
-            mobileControls.classList.add('show');
-            mobileControls.style.display = 'block';
-          }
-
-          const settingsToggle = document.getElementById('settings-toggle');
-          if (settingsToggle) {
-            settingsToggle.style.display = 'none';
-          }
-          
+          document.getElementById('settings-toggle').style.display = 'none';
         } else {
-          // Desktop cleanup
-          const mobileControls = document.getElementById('mobile-controls');
-          if (mobileControls) {
-            mobileControls.remove();
-          }
-          
-          // Keep settings available on desktop
-          const settingsToggle = document.getElementById('settings-toggle');
-          if (settingsToggle) {
-            settingsToggle.style.display = 'grid';
-          }
-
-          // Show the control reference for the first stretch of play
           const controlsHint = document.getElementById('controls-hint');
-          if (controlsHint) {
-            controlsHint.style.display = 'block';
-            setTimeout(() => controlsHint.classList.add('faded'), 16000);
-          }
+          controlsHint.style.display = 'block';
+          setTimeout(() => controlsHint.classList.add('faded'), 16000);
         }
-        
+
         // Auto-hide performance settings
         const performanceSettings = document.getElementById('performance-settings');
         if (performanceSettings) {
@@ -1506,7 +1385,10 @@
       isPlaying: false,
       wantsPlay: false,
       
-      loadVideo: function(videoId, options = {}) {
+      ready: false,
+      disabled: false,
+
+      loadVideo: function(videoId) {
         this.videoId = videoId;
         
         // Create wrapper for the player if it doesn't exist
@@ -1529,7 +1411,6 @@
         if (typeof YT === 'undefined' || !YT.loaded) {
           // Save reference to this object for the callback
           window.youtubePlayerRef = this;
-          window.youtubePlayerOptions = options;
           
           const tag = document.createElement('script');
           tag.src = 'https://www.youtube.com/iframe_api';
@@ -1538,16 +1419,16 @@
           
           // Define the callback function that YouTube API will call when ready
           window.onYouTubeIframeAPIReady = function() {
-            window.youtubePlayerRef._initPlayer(window.youtubePlayerOptions);
+            window.youtubePlayerRef._initPlayer();
           };
         } else {
           // YouTube API already loaded, initialize player directly
-          this._initPlayer(options);
+          this._initPlayer();
         }
         
       },
       
-      _initPlayer: function(options) {
+      _initPlayer: function() {
         try {
           console.log('Initializing YouTube player with video ID:', this.videoId);
           
@@ -1562,9 +1443,9 @@
             width: '200',
             videoId: this.videoId,
             playerVars: {
-              autoplay: options.autoplay ? 1 : 0,
-              loop: options.loop ? 1 : 0,
-              playlist: options.loop ? this.videoId : '',
+              autoplay: 0,
+              loop: 1,
+              playlist: this.videoId,
               controls: 0,
               showinfo: 0,
               modestbranding: 1,
@@ -1573,63 +1454,18 @@
             },
             events: {
               'onReady': (event) => {
-                console.log('YouTube player ready');
-                // Set initial volume (use options.volume if provided, else default)
-                if (typeof event.target.setVolume === 'function') {
-                  const defaultVolume = (options && typeof options.volume === 'number') ? options.volume : 25;
-                  event.target.setVolume(defaultVolume);
-                }
-                
-                // A tap that landed before the player was ready is replayed here
-                if (this.wantsPlay) {
-                  this.wantsPlay = false;
-                  event.target.unMute();
-                  event.target.playVideo();
-                }
-
-                // Try to auto-play if specified
-                if (options.autoplay && typeof event.target.playVideo === 'function') {
-                  console.log('Attempting to autoplay...');
-                  
-                  // Try to play immediately
-                  setTimeout(() => {
-                    try {
-                      event.target.playVideo(); // may be blocked; onStateChange reports PLAYING
-                    } catch (error) {
-                      console.log('Autoplay blocked by browser policy:', error);
-                    }
-                  }, 100);
-                  
-                  // Also try after a short delay
-                  setTimeout(() => {
-                    if (!this.isPlaying) {
-                      try {
-                        event.target.playVideo();
-                      } catch (error) {
-                        console.log('Delayed autoplay also blocked');
-                      }
-                    }
-                  }, 1000);
-                }
-                
-                // Get video title
-                if (typeof event.target.getVideoData === 'function') {
-                  const videoData = event.target.getVideoData();
-                  const titleElement = document.getElementById('youtube-title');
-                  if (titleElement && videoData && videoData.title) {
-                    titleElement.textContent = videoData.title;
-                  }
-                }
+                event.target.setVolume(25);
+                this.ready = true;
+                if (this.wantsPlay) this.requestPlayback(event.target);
               },
               'onStateChange': (event) => {
                 console.log('YouTube player state changed:', event.data);
                 // Track state for internal logic only
                 if (event.data === YT.PlayerState.PLAYING) {
                   this.isPlaying = true;
-                  console.log('YouTube audio is now playing');
-                } else if (event.data === YT.PlayerState.PAUSED || event.data === YT.PlayerState.ENDED) {
+                  if (!this.wantsPlay) event.target.pauseVideo();
+                } else {
                   this.isPlaying = false;
-                  console.log('YouTube audio paused/ended');
                 }
               },
               'onError': (event) => {
@@ -1661,141 +1497,61 @@
         }
       },
       
-      togglePlayback: function() {
-        if (!this.player) {
-          console.error('YouTube player not initialized');
-          return;
-        }
-        
-        try {
-          if (this.isPlaying) {
-            if (typeof this.player.pauseVideo === 'function') {
-              this.player.pauseVideo();
-              this.isPlaying = false;
-              const playPauseButton = document.getElementById('youtube-play-pause');
-              if (playPauseButton) playPauseButton.textContent = 'Play';
-              console.log('YouTube playback paused');
-            } else {
-              console.error('pauseVideo method not available on player object');
-            }
-          } else {
-            if (typeof this.player.playVideo === 'function') {
-              console.log('Starting YouTube playback...');
-              this.player.playVideo();
-              this.isPlaying = true;
-              const playPauseButton = document.getElementById('youtube-play-pause');
-              if (playPauseButton) playPauseButton.textContent = 'Pause';
-              console.log('YouTube playback started');
-            } else {
-              console.error('playVideo method not available on player object');
-            }
-          }
-        } catch (error) {
-          console.error('Error toggling YouTube playback:', error);
-        }
+      requestPlayback: function(player = this.player) {
+        if (this.disabled) return;
+        this.wantsPlay = true;
+        if (!this.ready) return;
+        player.unMute();
+        player.playVideo();
       },
-      
-      // Force start playback (for user-initiated actions)
-      forcePlay: function() {
-        if (!this.player) {
-          console.error('YouTube player not initialized for force play');
-          return;
-        }
-        
-        try {
-          if (typeof this.player.playVideo === 'function') {
-            console.log('Force starting YouTube playback...');
-            this.player.unMute();
-            this.player.playVideo();
-            this.isPlaying = true;
-            const playPauseButton = document.getElementById('youtube-play-pause');
-            if (playPauseButton) playPauseButton.textContent = 'Pause';
-            console.log('YouTube playback force started');
-          } else {
-            console.error('playVideo method not available for force play');
-          }
-        } catch (error) {
-          console.error('Error force starting YouTube playback:', error);
-        }
-      },
-      
-      // Hide click-to-play notifications when audio starts
-      hideClickToPlayNotifications: function() {
-        const notifications = document.querySelectorAll('div');
-        notifications.forEach(notification => {
-          if (notification.innerHTML && notification.innerHTML.includes('Click to Enable Mars Music')) {
-            notification.style.opacity = '0';
-            notification.style.transform = 'translateX(-50%) translateY(-20px)';
-            setTimeout(() => {
-              if (notification.parentNode) {
-                notification.parentNode.removeChild(notification);
-              }
-            }, 300);
-          }
-        });
+
+      pause: function() {
+        this.wantsPlay = false;
+        if (this.ready && !this.disabled) this.player.pauseVideo();
       }
     };
-    
-    // Browsers block audible autoplay until the visitor interacts with the
-    // page, so the soundtrack starts on the first tap, click or key press
-    // (unless it was muted). The M key and the speaker button toggle it.
+
     (function setupSoundtrackStart() {
-      let muted = false;
-      // Key is versioned so mute choices saved before this change are ignored once
       const MUTE_KEY = 'mars_music_muted_v2';
+      let muted = false;
       try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch (e) {}
       const button = document.getElementById('sound-toggle');
-      const render = () => {
-        if (!button) return;
+
+      function render() {
         button.classList.toggle('muted', muted);
         button.setAttribute('aria-label', muted ? 'Play soundtrack' : 'Mute soundtrack');
         button.title = muted ? 'Play soundtrack (M)' : 'Mute soundtrack (M)';
-      };
-      const play = () => {
-        const p = youtubePlayer.player;
-        if (!p || typeof p.playVideo !== 'function' || youtubePlayer.disabled) return;
-        if (typeof p.unMute === 'function') p.unMute();
-        p.playVideo();
-      };
-      const pause = () => {
-        const p = youtubePlayer.player;
-        if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
-      };
-      const setMuted = (value) => {
-        muted = value;
+      }
+
+      function toggleMuted() {
+        muted = !muted;
+        if (muted) youtubePlayer.pause();
+        else youtubePlayer.requestPlayback();
         try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
-        if (muted) pause(); else play();
-        render();
-      };
-      const onFirstGesture = () => {
-        if (muted) return;
-        // The player may still be loading; remember the request so onReady starts it
-        if (!youtubePlayer.player) {
-          youtubePlayer.wantsPlay = true;
-          return;
-        }
-        // Autoplay can start the track muted and still report it as playing,
-        // so unmute on the first gesture even when playback has begun
-        if (youtubePlayer.player.isMuted()) youtubePlayer.player.unMute();
-        if (!youtubePlayer.isPlaying) play();
-      };
-      ['pointerdown', 'keydown', 'touchstart'].forEach(type =>
-        window.addEventListener(type, onFirstGesture, { capture: true, passive: true }));
-      window.addEventListener('keydown', (e) => {
-        if (e.key === 'm' || e.key === 'M') setMuted(!muted);
-      });
-      if (button) {
-        button.addEventListener('click', () => setMuted(!muted));
         render();
       }
-      window.isSoundtrackMuted = () => muted;
+
+      function startSoundtrack(event) {
+        if (muted || button.contains(event.target)) return;
+        if (!youtubePlayer.isPlaying) youtubePlayer.requestPlayback();
+      }
+      window.addEventListener('pointerup', startSoundtrack, { capture: true, passive: true });
+      window.addEventListener('keydown', (event) => {
+        if (event.key.toLowerCase() === 'm') {
+          if (!event.repeat && !event.target.closest?.('select, input, textarea, [contenteditable]')) toggleMuted();
+        } else {
+          startSoundtrack(event);
+        }
+      });
+      button.addEventListener('click', toggleMuted);
+      render();
     })();
   </script>
 
   <script>
     // Joystick driving controls — maps drag direction/magnitude to WASD keys
     (function setupJoystickControls() {
-      if (typeof isMobileDevice !== 'function' || !isMobileDevice()) return;
+      if (!hasTouchControls()) return;
 
       const joystick = document.getElementById('virtual-joystick');
       const knob = document.getElementById('joystick-knob');
@@ -1811,7 +1567,7 @@
       function applyKey(key, value) {
         if (prev[key] === value) return;
         prev[key] = value;
-        if (window.keys) window.keys[key] = value;
+        if (window.touchKeys) window.touchKeys[key] = value;
       }
 
       function releaseAll() {
@@ -1872,12 +1628,22 @@
         const setBoost = (on) => (e) => {
           e.preventDefault();
           boost.classList.toggle('active', on);
-          if (window.keys) window.keys.boost = on;
+          if (window.touchKeys) window.touchKeys.boost = on;
         };
         boost.addEventListener('touchstart', setBoost(true), { passive: false });
         boost.addEventListener('touchend', setBoost(false), { passive: false });
         boost.addEventListener('touchcancel', setBoost(false), { passive: false });
         boost.addEventListener('contextmenu', (e) => e.preventDefault());
+        const resetTouch = () => {
+          active = false;
+          releaseAll();
+          boost.classList.remove('active');
+          if (window.touchKeys) window.touchKeys.boost = false;
+        };
+        window.addEventListener('blur', resetTouch);
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) resetTouch();
+        });
       }
     })();
   </script>

@@ -6,7 +6,12 @@ function _getHudElements() {
       toast: document.getElementById('mission-toast'),
       speedPanel: document.getElementById('speed-hud'),
       speed: document.getElementById('speed-value'),
-      heading: document.getElementById('speed-heading')
+      heading: document.getElementById('speed-heading'),
+      navigation: document.getElementById('navigation-hud'),
+      navigationMode: document.getElementById('navigation-mode'),
+      navigationReadout: document.getElementById('navigation-readout'),
+      navigationArrow: document.getElementById('navigation-arrow'),
+      navigationDistance: document.getElementById('navigation-distance')
     };
   }
   return _hudElements;
@@ -55,13 +60,71 @@ function updateGameHUD() {
     const boosting = Math.abs(velocity) > MAX_SPEED * 1.05;
     if (hud.speedPanel.classList.contains('boost') !== boosting) hud.speedPanel.classList.toggle('boost', boosting);
     if (typeof window.roverYaw === 'number' && hud.heading) {
-      let deg = (window.roverYaw * 180 / Math.PI) % 360;
-      if (deg < 0) deg += 360;
-      const label = _compassDirs[Math.round(deg / 45) % 8];
+      const label = compassDirection(-window.roverYaw);
       if (hud.heading.textContent !== label) hud.heading.textContent = label;
     }
   }
 
+  updateNavigationHUD(hud);
+}
+
+function compassDirection(radians) {
+  const sector = Math.round(radians / (Math.PI / 4));
+  return _compassDirs[((sector % 8) + 8) % 8];
+}
+
+function updateNavigationHUD(hud) {
+  const manager = window.marsSceneManager;
+  if (!manager || !hud.navigation) return;
+
+  if (hud.navigation.hidden) {
+    hud.navigationMode.options[1].disabled = !manager.guidedRouteWaypoints.length;
+    hud.navigationMode.options[2].disabled = !manager.scanSites?.length;
+    if (hud.navigationMode.selectedOptions[0]?.disabled) hud.navigationMode.value = 'off';
+    hud.navigation.hidden = false;
+  }
+
+  const mode = hud.navigationMode.value;
+  const readout = hud.navigationReadout;
+  readout.hidden = mode === 'off';
+  if (readout.hidden) return;
+
+  const position = rover.position;
+  let destination;
+  let destinationName;
+  let completion;
+  if (mode === 'beacon') {
+    const index = manager.currentWaypointIndex;
+    destination = manager.guidedRouteWaypoints[index]?.position;
+    destinationName = 'Beacon ' + (index + 1);
+    completion = 'Beacon route complete';
+  } else {
+    let minDistance = Infinity;
+    for (const site of manager.scanSites || []) {
+      if (site.reached) continue;
+      const distance = Math.hypot(site.position.x - position.x, site.position.z - position.z);
+      if (distance < minDistance) {
+        destination = site.position;
+        destinationName = site.name;
+        minDistance = distance;
+      }
+    }
+    completion = 'All anomalies scanned';
+  }
+
+  hud.navigationArrow.hidden = !destination;
+  let label = completion;
+  if (destination) {
+    const dx = destination.x - position.x;
+    const dz = destination.z - position.z;
+    const bearing = Math.atan2(dx, -dz);
+    const relativeBearing = bearing + roverYaw;
+    const degrees = Math.round(relativeBearing * 180 / Math.PI);
+    const transform = `rotate(${degrees}deg)`;
+    if (hud.navigationArrow.style.transform !== transform) hud.navigationArrow.style.transform = transform;
+    label = `${destinationName} · ${Math.round(Math.hypot(dx, dz))} m ${compassDirection(bearing)}`;
+  }
+  if (hud.navigationDistance.textContent !== label) hud.navigationDistance.textContent = label;
 }
 
 // Performance-aware initialization with mobile detection
@@ -241,6 +304,7 @@ if (perfSettings.isMobile) {
     window.gameAnimationRunning = false;
     if (window.gameAnimationId) {
       cancelAnimationFrame(window.gameAnimationId);
+      animationFramePending = false;
     }
     
     // Dispose all contexts to prevent overflow
@@ -1394,7 +1458,8 @@ controls.enabled = false; // Disable orbit controls since we're starting in thir
 
 // Movement Logic - Make keys globally accessible for mobile controls
 window.keys = { w: false, a: false, s: false, d: false };
-const keys = window.keys; // Keep local reference for backward compatibility
+const keys = window.keys;
+const touchKeys = window.touchKeys = { w: false, a: false, s: false, d: false, boost: false };
 const MAX_SPEED = 0.30;          // Calmer top speed - easier to control on rough terrain
 const REVERSE_SPEED_FACTOR = 0.55;
 const ACCELERATION = 0.014;      // Gentler launch from rest
@@ -1419,7 +1484,7 @@ function resetRoverMotion(clearInput = false) {
     keys.s = false;
     keys.d = false;
     keys[' '] = false;
-    keys.boost = false;
+    for (const key of Object.keys(touchKeys)) touchKeys[key] = false;
   }
   if (typeof cameraSpring !== 'undefined' && cameraSpring.velocity) {
     cameraSpring.velocity.set(0, 0, 0);
@@ -1466,7 +1531,11 @@ if (!window.gameEventListeners) {
 
 // Combined keydown handler to prevent duplicate listeners
 const keydownHandler = (event) => {
-  if (event.code === 'Space') event.preventDefault(); // boost, not "click the focused button"
+  if (event.target.closest?.('input, textarea, [contenteditable]')) return;
+  if (event.code === 'Space') {
+    if (event.target.closest?.('button, select')) return;
+    event.preventDefault();
+  }
   keys[event.key.toLowerCase()] = true;
   
   // Camera toggle functionality
@@ -1560,10 +1629,10 @@ window.toggleCameraMode = function toggleCameraMode() {
 };
 
 // Drag-to-look and scroll-to-zoom for the chase and mast cameras (orbit mode
-// uses OrbitControls). Mouse drags on the canvas, one-finger drags on the
-// mobile touch area.
+// uses OrbitControls). Mouse and touch drags both start on the canvas.
 (function setupCameraLook() {
   let lastX = 0, lastY = 0;
+  let activePointer = null;
   const begin = (x, y) => {
     if (cameraMode === 'orbit') return false;
     cameraRig.dragging = true;
@@ -1583,19 +1652,26 @@ window.toggleCameraMode = function toggleCameraMode() {
     }
     cameraRig.lastInput = performance.now();
   };
-  const end = () => {
+  const end = (event) => {
+    if (event.pointerId !== activePointer) return;
+    activePointer = null;
     cameraRig.dragging = false;
     cameraRig.lastInput = performance.now();
   };
 
   const canvas = renderer.domElement;
-  canvas.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'touch') return; // touch goes through the touch area
-    if (begin(e.clientX, e.clientY)) canvas.setPointerCapture(e.pointerId);
+  canvas.addEventListener('pointerdown', (event) => {
+    if (activePointer !== null || event.button !== 0) return;
+    if (!begin(event.clientX, event.clientY)) return;
+    activePointer = event.pointerId;
+    canvas.setPointerCapture(activePointer);
   });
-  canvas.addEventListener('pointermove', (e) => { if (e.pointerType !== 'touch') move(e.clientX, e.clientY, 1); });
-  canvas.addEventListener('pointerup', end);
-  canvas.addEventListener('pointercancel', end);
+  canvas.addEventListener('pointermove', (event) => {
+    if (event.pointerId === activePointer) {
+      move(event.clientX, event.clientY, event.pointerType === 'touch' ? 1.4 : 1);
+    }
+  });
+  canvas.addEventListener('lostpointercapture', end);
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   canvas.addEventListener('wheel', (e) => {
     if (cameraMode !== 'thirdPerson') return;
@@ -1604,20 +1680,6 @@ window.toggleCameraMode = function toggleCameraMode() {
       cameraRig.distance * Math.exp(e.deltaY * 0.0011), cameraRig.minDistance, cameraRig.maxDistance);
     cameraRig.lastInput = performance.now();
   }, { passive: false });
-
-  const touchArea = document.getElementById('touch-camera-area');
-  if (touchArea) {
-    touchArea.addEventListener('touchstart', (e) => {
-      const t = e.touches[0];
-      if (t) begin(t.clientX, t.clientY);
-    }, { passive: true });
-    touchArea.addEventListener('touchmove', (e) => {
-      const t = e.touches[0];
-      if (t) move(t.clientX, t.clientY, 1.4);
-    }, { passive: true });
-    touchArea.addEventListener('touchend', end, { passive: true });
-    touchArea.addEventListener('touchcancel', end, { passive: true });
-  }
 })();
 
 // Camera toggle is now handled in the main keydown handler to prevent duplicate listeners
@@ -1634,12 +1696,21 @@ let animationId = null; // Track animation frame ID for context loss handling
 // loss used to call animate() directly while the paused frame was still
 // queued, leaving two loops that each moved the rover: double speed.
 let animationFramePending = false;
+let firstFrameRendered = false;
 function scheduleAnimationFrame() {
   if (animationFramePending || !window.gameAnimationRunning) return;
   animationFramePending = true;
   animationId = window.gameAnimationId = requestAnimationFrame((t) => {
     animationFramePending = false;
-    animate(t);
+    try {
+      animate(t);
+    } catch (error) {
+      if (!firstFrameRendered) {
+        window.gameAnimationRunning = false;
+        window.dispatchEvent(new Event('mars-startup-error'));
+      }
+      throw error;
+    }
   });
 }
 
@@ -5659,10 +5730,10 @@ class MarsSceneManager {
     if (perfSettings.isMobile && perfSettings.mobileTier === 'low') return;
 
     const siteOffsets = [
-      { x: -70, z: -95, color: 0x66eaff },
-      { x: -160, z: -235, color: 0xffcc66 },
-      { x: -265, z: -385, color: 0xaaff88 },
-      { x: -335, z: -525, color: 0xff88dd }
+      { x: -70, z: -95, color: 0x66eaff, name: 'Basalt sample' },
+      { x: -160, z: -235, color: 0xffcc66, name: 'Ice signature' },
+      { x: -265, z: -385, color: 0xaaff88, name: 'Mineral signal' },
+      { x: -335, z: -525, color: 0xff88dd, name: 'Seismic reading' }
     ];
     const ringGeom = new THREE.TorusGeometry(10, 0.7, 8, 48);
     const coreGeom = new THREE.OctahedronGeometry(3.2, 1);
@@ -5696,7 +5767,7 @@ class MarsSceneManager {
       parentGroup.add(group);
       this.animatedObjects.push({ mesh: ring, type: 'rotate', speed: 0.018 + index * 0.004 });
       this.animatedObjects.push({ mesh: core, type: 'blink', phase: index * 0.65 });
-      this.scanSites.push({ position: new THREE.Vector3(x, y, z), group, reached: false });
+      this.scanSites.push({ name: site.name, position: new THREE.Vector3(x, y, z), group, reached: false });
     });
   }
 
@@ -7311,7 +7382,7 @@ class MarsSceneManager {
             }
           });
         }
-        showMissionToast('Anomaly scanned');
+        showMissionToast(site.name + ' logged');
       }
       if (site.reached) reached++;
     }
@@ -8119,9 +8190,8 @@ function animate(time) {
   previousPosition.copy(rover.position);
 
   // Smooth acceleration/deceleration physics
-  if (keys.w || keys.boost) {
-    // keys.boost comes from the touch BOOST button: boost and drive forward
-    const boosting = !!(keys[' '] || keys.boost);
+  if (keys.w || touchKeys.w || touchKeys.boost) {
+    const boosting = !!(keys[' '] || touchKeys.boost);
     const topSpeed = boosting ? BOOST_SPEED : MAX_SPEED;
     if (velocity < 0) {
       velocity = Math.min(velocity + DECELERATION * controlFrameScale, 0);
@@ -8132,7 +8202,7 @@ function animate(time) {
       // Space released at boost speed: ease back to cruising, don't snap
       velocity = Math.max(velocity - BOOST_RELEASE_DECEL * controlFrameScale, topSpeed);
     }
-  } else if (keys.s) {
+  } else if (keys.s || touchKeys.s) {
     const accel = velocity > 0 ? DECELERATION : ACCELERATION;
     velocity = Math.max(velocity - accel * controlFrameScale, -MAX_SPEED * REVERSE_SPEED_FACTOR);
   } else {
@@ -8187,8 +8257,6 @@ function animate(time) {
     velocity = 0;
   }
 
-  updateGameHUD();
-
   // Update guided driving route progress if available
   if (window.marsSceneManager) {
     window.marsSceneManager.updateGuidedRoute(rover.position);
@@ -8198,8 +8266,8 @@ function animate(time) {
   // Tighter steering at low speed, progressively gentler at cruise and boost
   const speedRatio = Math.abs(velocity) / MAX_SPEED;
   const speedFactor = 1.0 - 0.4 * Math.min(speedRatio, 1) - 0.3 * THREE.MathUtils.clamp((speedRatio - 1) / 3, 0, 1);
-  if (keys.a || keys.d) {
-    const turnDir = keys.a ? 1 : -1;
+  if (keys.a || keys.d || touchKeys.a || touchKeys.d) {
+    const turnDir = keys.a || touchKeys.a ? 1 : -1;
     rotationVelocity = Math.min(
       Math.abs(rotationVelocity) + ROTATION_ACCEL * controlFrameScale,
       MAX_ROTATION_SPEED
@@ -8260,8 +8328,14 @@ function animate(time) {
     controls.update();
   }
 
+  updateGameHUD();
+
   // Render scene (through the post-processing chain on desktop)
   renderFrame(time);
+  if (!firstFrameRendered && !renderer.getContext().isContextLost()) {
+    firstFrameRendered = true;
+    window.dispatchEvent(new Event('mars-ready'));
+  }
 
   if (window.atmosphericEffects && rover && !emergencyPerformanceMode) {
     window.atmosphericEffects.update(delta, rover.position);
@@ -10551,5 +10625,7 @@ try {
   }
 } catch (e) {
   console.error('❌ Error during initializeScene:', e);
+  window.gameAnimationRunning = false;
+  window.dispatchEvent(new Event('mars-startup-error'));
   console.error('Error stack:', e.stack);
 }
